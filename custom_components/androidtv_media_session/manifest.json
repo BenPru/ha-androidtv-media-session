@@ -1,9 +1,10 @@
 {
   "domain": "androidtv_media_session",
   "name": "Android TV MediaSession",
+  "categories": ["media_entertainment.tv_streaming"],
   "codeowners": ["@BenPru"],
   "config_flow": true,
-  "dependencies": ["androidtv", "frontend"],
+  "dependencies": ["androidtv", "frontend", "http"],
   "documentation": "https://github.com/BenPru/ha-androidtv-media-session",
   "integration_type": "device",
   "iot_class": "local_polling",

@@ -6,7 +6,7 @@ import unittest
 
 from test_mediasession import ADB_ENTITY, REMOTE_ENTITY, response
 
-from homeassistant import loader
+from homeassistant import loader, setup
 from homeassistant.bootstrap import async_from_config_dict
 from homeassistant.core import HomeAssistant, SupportsResponse
 from homeassistant.helpers import entity_registry as er
@@ -33,11 +33,14 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
                 configured = await async_from_config_dict(
                     {
                         "http": {"server_host": "127.0.0.1", "server_port": 18138},
-                        "androidtv_media_session": {},
+                        "frontend": {},
                     },
                     hass,
                 )
                 self.assertIsNotNone(configured)
+                self.assertTrue(
+                    await setup.async_setup_component(hass, "androidtv", {})
+                )
                 hass.services.async_register(
                     "androidtv",
                     "adb_command",
