@@ -6,8 +6,8 @@ Android Debug Bridge integration**. No TV app, root, MQTT broker, Java installat
 on Home Assistant, or second ADB connection is required.
 
 **Early release.** Live-tested on one TCL Android 12 TV: Disney+ provides title
-and duration; Netflix provides playback state and position **but no title or
-duration**. Prime Video remains unverified. This integration cannot recover
+and duration; Netflix and Prime Video provide playback state and position
+**but no title or duration**. This integration cannot recover
 metadata an app never publishes. Hidden Android Binder interfaces can differ
 between firmware versions; errors are surfaced as unavailable entities, not
 invented or stale media data.
@@ -40,7 +40,7 @@ Android TV or future app release.
 | --- | --- | --- | --- | --- |
 | Disney+ | Verified | Verified | Verified | Verified |
 | Netflix | Verified | Not published | Not published | Play / pause verified |
-| Prime Video | Not tested | Not tested | Not tested | Not tested |
+| Prime Video | Verified | Not published | Not published | Not tested |
 
 During actual Netflix movie playback, both the full Binder metadata object and
 the media-session queue were empty. Pausing did not make metadata appear. The
@@ -52,6 +52,14 @@ Netflix therefore currently shows its app name, playback state and position.
 Title, cover, total duration, remaining time and estimated end stay unknown.
 This is not a Home Assistant loading error. The integration does not fill the
 gap with the previous app's title or a guessed runtime from a search result.
+
+Prime Video was checked during actual movie playback after pre-roll advertising.
+Its `DISPLAY_TITLE` remained empty and standard `DURATION` was `-1`. A complete
+field inventory also found Amazon's session extra `com.amazon.media.MEDIA_LENGTH`,
+but that too was `-1`. The session provides a stable media ID and an advancing
+position, not a usable title or runtime. Accessible local program records and the
+visible UI hierarchy supplied no alternative metadata. The expanded player
+therefore shows elapsed position with total duration explicitly marked unknown.
 
 ## Requirements
 
