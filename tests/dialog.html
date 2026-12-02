@@ -7,6 +7,7 @@
 <script src="../custom_components/androidtv_media_session/www/more-info.js"></script>
 <body>
 <script>
+  const realNow = Date.now;
   try {
     const state = {
       entity_id: "media_player.example",
@@ -43,9 +44,66 @@
     element.stateObj = { ...state, attributes: { media_title: "Another show" } };
     assert(!control.stateObj.attributes.media_playlist, "Stale subtitle");
     assert(!element.shadowRoot.querySelector("a").hasAttribute("href"), "Stale cover");
+    const now = Date.now();
+    Date.now = () => now;
+    const netflix = {
+      entity_id: state.entity_id,
+      state: "playing",
+      attributes: {
+        media_position: 65,
+        media_position_updated_at: new Date(now - 10000).toISOString(),
+        playback_speed: 1,
+      },
+    };
+    element.hass = { ...hass, language: "de" };
+    element.stateObj = netflix;
+    const position = element.shadowRoot.querySelector(".media-position");
+    assert(!position.hidden, "Missing elapsed position without duration");
+    assert(position.textContent === "Position: 1:15 (Gesamtdauer unbekannt)",
+      "Position did not extrapolate from its timestamp");
+    Date.now = () => now + 5000;
+    element._updatePosition();
+    assert(position.textContent.includes("1:20"), "Playing clock did not advance");
+    element.remove();
+    assert(element._positionTimer === undefined, "Detached dialog kept a timer");
+    document.body.append(element);
+    assert(element._positionTimer !== undefined, "Reconnect did not restart the clock");
+    element.stateObj = { ...netflix, state: "paused" };
+    assert(position.textContent.includes("1:05"), "Pause did not freeze at the sample");
+    assert(element._positionTimer === undefined, "Pause kept the clock running");
+    element.stateObj = {
+      ...netflix,
+      attributes: { ...netflix.attributes, playback_speed: 2 },
+    };
+    assert(position.textContent.includes("1:35"), "Playback speed was ignored");
+    element.stateObj = {
+      ...netflix,
+      state: "buffering",
+      attributes: { media_position: 3661 },
+    };
+    assert(position.textContent.includes("1:01:01"), "Hour formatting is incorrect");
+    element.stateObj = {
+      ...netflix,
+      attributes: { media_position: 0, media_position_updated_at: "invalid" },
+    };
+    assert(position.textContent.includes("0:00"), "Zero or invalid timestamp failed");
+    element.stateObj = {
+      ...netflix,
+      attributes: { media_position: 65, media_duration: 3000 },
+    };
+    assert(position.hidden, "Elapsed row duplicated native progress with known duration");
+    for (const media_position of [null, -1, NaN, Infinity]) {
+      element.stateObj = { ...netflix, attributes: { media_position } };
+      assert(position.hidden && !position.textContent, "Invalid position was displayed");
+    }
+    element.stateObj = { ...netflix, state: "idle" };
+    assert(position.hidden, "Old position survived idle state");
+    element.remove();
     document.body.dataset.result = "passed";
   } catch (error) {
     document.body.dataset.result = "failed";
     document.body.append(String(error));
+  } finally {
+    Date.now = realNow;
   }
 </script>

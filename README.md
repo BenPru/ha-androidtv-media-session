@@ -19,6 +19,9 @@ invented or stale media data.
 - **Now playing** text, for example `Disney+: Example Show`.
 - **Remaining time** in seconds, frozen during pause.
 - **Estimated end time**, unavailable while paused or when duration is unknown.
+- A live **elapsed-position display** in the more-info dialog when total duration
+  is unknown, for example `Position: 12:34 (total duration unknown)`. It advances
+  while playing, freezes while paused, and does not invent a total or percentage.
 - Immediate refresh on relevant source entity changes and after playback commands,
   plus a 5-second safety poll (configurable from 2 to 60 seconds).
 - Native playback/power/volume controls delegated to the existing integrations.

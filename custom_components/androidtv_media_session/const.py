@@ -8,7 +8,7 @@ CONF_POLL_INTERVAL = "poll_interval"
 CONF_COVER_LOOKUP = "cover_lookup"
 DEFAULT_POLL_INTERVAL = 5
 FRONTEND_PATH = "/androidtv_media_session/more-info.js"
-FRONTEND_URL = f"{FRONTEND_PATH}?v=0.1.0"
+FRONTEND_URL = f"{FRONTEND_PATH}?v=0.1.1"
 APP_NAMES = {
     "com.disney.disneyplus": "Disney+",
     "com.netflix.ninja": "Netflix",
