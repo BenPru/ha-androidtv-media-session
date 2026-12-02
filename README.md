@@ -5,11 +5,12 @@ position from an Android TV's full MediaSession metadata over your **existing
 Android Debug Bridge integration**. No TV app, root, MQTT broker, Java installation
 on Home Assistant, or second ADB connection is required.
 
-**Early release.** The helper has been live-tested on one TCL Android 12 TV with
-Disney+. Netflix and Prime Video are recognized, but their metadata availability
-has **not** been verified. This integration cannot recover metadata an app never
-publishes. Hidden Android Binder interfaces can differ between firmware versions;
-errors are surfaced as unavailable entities, not invented or stale media data.
+**Early release.** Live-tested on one TCL Android 12 TV: Disney+ provides title
+and duration; Netflix provides playback state and position **but no title or
+duration**. Prime Video remains unverified. This integration cannot recover
+metadata an app never publishes. Hidden Android Binder interfaces can differ
+between firmware versions; errors are surfaced as unavailable entities, not
+invented or stale media data.
 
 ## What it adds
 
@@ -26,6 +27,28 @@ errors are surfaced as unavailable entities, not invented or stale media data.
   `Example Show S2E11`. It also works when opening an entity outside a dashboard.
 
 The original entities remain unchanged. No Home Assistant core files are patched.
+
+## Verified app compatibility
+
+These observations apply to the tested TV and installed app versions, not every
+Android TV or future app release.
+
+| App | State / position | Title / episode | Duration / remaining | Controls |
+| --- | --- | --- | --- | --- |
+| Disney+ | Verified | Verified | Verified | Verified |
+| Netflix | Verified | Not published | Not published | Play / pause verified |
+| Prime Video | Not tested | Not tested | Not tested | Not tested |
+
+During actual Netflix movie playback, both the full Binder metadata object and
+the media-session queue were empty. Pausing did not make metadata appear. The
+local Watch Next database and Cast receiver supplied no alternative metadata,
+and the native Netflix Gibbon overlay exposed no accessible text even while
+paused. Screenshot capture also returned no usable image in this setup.
+
+Netflix therefore currently shows its app name, playback state and position.
+Title, cover, total duration, remaining time and estimated end stay unknown.
+This is not a Home Assistant loading error. The integration does not fill the
+gap with the previous app's title or a guessed runtime from a search result.
 
 ## Requirements
 
