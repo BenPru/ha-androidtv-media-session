@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>MediaSession dialog regression test</title>
+<script>
+  customElements.define("more-info-content", class extends HTMLElement {});
+</script>
+<script src="../custom_components/androidtv_media_session/www/more-info.js"></script>
+<body>
+<script>
+  try {
+    const state = {
+      entity_id: "media_player.example",
+      attributes: {
+        custom_ui_more_info: "more-info-androidtv-media-session",
+        media_content_type: "tvshow",
+        media_title: "Example Show",
+        media_subtitle: "S2:F3 Episode 3",
+        entity_picture: "/example.jpg",
+        media_image_source: "https://www.tvmaze.com/shows/123/example",
+      },
+    };
+    const original = JSON.stringify(state);
+    const element = document.createElement("more-info-androidtv-media-session");
+    const hass = { states: { [state.entity_id]: state } };
+    element.hass = hass;
+    element.stateObj = state;
+    document.body.append(element);
+    const control = element.shadowRoot.querySelector("more-info-content");
+    function assert(condition, message) {
+      if (!condition) throw new Error(message);
+    }
+    assert(typeof window.loadCardHelpers === "undefined", "Unexpected Lovelace helpers");
+    assert(control.stateObj.attributes.media_playlist === "S2:F3 Episode 3",
+      "Original subtitle missing");
+    assert(!("custom_ui_more_info" in control.stateObj.attributes), "Recursive dialog");
+    assert(control.stateObj.entity_id === state.entity_id, "Control entity changed");
+    assert(control.hass === hass, "HA context changed");
+    assert(JSON.stringify(state) === original, "Backend state mutated");
+    element.remove();
+    document.body.append(element);
+    assert(element.shadowRoot.querySelectorAll("more-info-content").length === 1,
+      "Reconnect duplicated controls");
+    element.stateObj = { ...state, attributes: { media_title: "Another show" } };
+    assert(!control.stateObj.attributes.media_playlist, "Stale subtitle");
+    assert(!element.shadowRoot.querySelector("a").hasAttribute("href"), "Stale cover");
+    document.body.dataset.result = "passed";
+  } catch (error) {
+    document.body.dataset.result = "failed";
+    document.body.append(String(error));
+  }
+</script>

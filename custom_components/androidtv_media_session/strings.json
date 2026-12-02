@@ -1,0 +1,51 @@
+{
+  "title": "Android TV MediaSession",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Combine existing Android TV entities",
+        "description": "Select your already authorized Android Debug Bridge player and Android TV Remote remote. No new TV connection or APK is installed. Covers are optional: enabling them sends current series titles to TVmaze.",
+        "data": {
+          "name": "TV name",
+          "adb_entity": "Android Debug Bridge media player",
+          "remote_entity": "Android TV Remote remote",
+          "volume_entity": "Volume media player (optional)",
+          "poll_interval": "Safety polling interval (seconds)",
+          "cover_lookup": "External TVmaze covers (sends titles to TVmaze)"
+        }
+      }
+    },
+    "error": {
+      "invalid_name": "Enter a non-empty TV name.",
+      "entity_missing": "One of the selected entities no longer exists."
+    },
+    "abort": {
+      "already_configured": "This ADB media player is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Playback updates and privacy",
+        "description": "Source changes trigger immediate refreshes. The safety poll catches changes not reported by the original entities. TVmaze covers send the current series title outside your LAN.",
+        "data": {
+          "poll_interval": "Safety polling interval (seconds)",
+          "cover_lookup": "External TVmaze covers (sends titles to TVmaze)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "now_playing": {
+        "name": "Now playing"
+      },
+      "remaining": {
+        "name": "Remaining time"
+      },
+      "end_time": {
+        "name": "Estimated end"
+      }
+    }
+  }
+}
