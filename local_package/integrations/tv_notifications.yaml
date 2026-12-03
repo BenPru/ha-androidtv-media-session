@@ -1,0 +1,140 @@
+rest_command:
+  android_tv_benachrichtigungsdienst_pruefen:
+    url: http://TV_IP_ADDRESS:7676
+    method: GET
+    timeout: 3
+
+automation:
+  - id: android_tv_benachrichtigungsdienst_starten
+    alias: Android TV - Benachrichtigungsdienst nach Einschalten starten
+    description: >-
+      Startet bei Bedarf die Benachrichtigungs-App kurz sichtbar und kehrt
+      danach zur vorherigen Ansicht zurueck.
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: remote.android_tv
+        to: "on"
+        for:
+          seconds: 15
+      - trigger: state
+        entity_id: media_player.android_tv_adb
+        from: unavailable
+        to: null
+        for:
+          seconds: 10
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ is_state('remote.android_tv', 'on')
+             and has_value('media_player.android_tv_adb')
+             and as_timestamp(now())
+               - as_timestamp(this.attributes.last_triggered, 0) > 120 }}
+    actions:
+      - variables:
+          service_probe: {}
+      - action: rest_command.android_tv_benachrichtigungsdienst_pruefen
+        response_variable: service_probe
+        continue_on_error: true
+      - if: "{{ service_probe is mapping and service_probe.get('status') is number }}"
+        then:
+          - if: "{{ is_state('notify.android_tv', 'unavailable') }}"
+            then:
+              - action: homeassistant.reload_config_entry
+                data:
+                  entry_id: NOTIFY_CONFIG_ENTRY_ID
+          - stop: Benachrichtigungsdienst bereits erreichbar
+      - variables:
+          previous_app: "{{ state_attr('remote.android_tv', 'current_activity') }}"
+          notification_app: de.cyberdream.androidtv.notifications.google
+      - if: >-
+          {{ not is_state('remote.android_tv', 'on')
+             or previous_app is not string
+             or not (previous_app | regex_match('^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$')) }}
+        then:
+          - action: system_log.write
+            data:
+              level: warning
+              logger: android_tv
+              message: >-
+                TV-Benachrichtigungsdienst nicht gestartet: TV aus oder
+                vorherige App nicht eindeutig bekannt.
+          - stop: Kein sicherer App-Wechsel moeglich
+      - action: androidtv.adb_command
+        target:
+          entity_id: media_player.android_tv_adb
+        data:
+          command: >-
+            am start -W -n
+            de.cyberdream.androidtv.notifications.google/de.cyberdream.smarttv.leanback.MainActivityLeanBack
+        response_variable: launch_result
+      - variables:
+          launch_payload: >-
+            {{ launch_result.get('media_player.android_tv_adb')
+               if launch_result is mapping else none }}
+      - if: >-
+          {{ 'Status: ok' not in
+             ((launch_payload.get('adb_response') or '')
+              if launch_payload is mapping else '') }}
+        then:
+          - action: system_log.write
+            data:
+              level: error
+              logger: android_tv
+              message: "TV-Benachrichtigungs-App konnte nicht gestartet werden: {{ launch_result }}"
+      - repeat:
+          sequence:
+            - delay:
+                seconds: 1
+            - variables:
+                service_probe: {}
+            - action: rest_command.android_tv_benachrichtigungsdienst_pruefen
+              response_variable: service_probe
+              continue_on_error: true
+          until: >-
+            {{ (service_probe is mapping and service_probe.get('status') is number)
+               or repeat.index >= 5 or not is_state('remote.android_tv', 'on') }}
+      - if: "{{ previous_app != notification_app and is_state('remote.android_tv', 'on') }}"
+        then:
+          - action: androidtv.adb_command
+            target:
+              entity_id: media_player.android_tv_adb
+            data:
+              command: >-
+                if dumpsys activity activities | grep mResumedActivity |
+                grep -q de.cyberdream.androidtv.notifications.google/;
+                then input keyevent 4; fi
+      - if: "{{ is_state('remote.android_tv', 'on') }}"
+        then:
+          - action: homeassistant.reload_config_entry
+            data:
+              entry_id: NOTIFY_CONFIG_ENTRY_ID
+            continue_on_error: true
+          - wait_template: "{{ not is_state('notify.android_tv', 'unavailable') }}"
+            timeout:
+              seconds: 15
+            continue_on_timeout: true
+          - if: "{{ not wait.completed }}"
+            then:
+              - action: system_log.write
+                data:
+                  level: warning
+                  logger: android_tv
+                  message: >-
+                    TV-Benachrichtigungsdienst bleibt nach automatischem
+                    App-Start unerreichbar. Einstellungen der TV-App pruefen.
+          - variables:
+              service_probe: {}
+          - action: rest_command.android_tv_benachrichtigungsdienst_pruefen
+            response_variable: service_probe
+            continue_on_error: true
+          - if: >-
+              {{ service_probe is not mapping
+                 or service_probe.get('status') is not number }}
+            then:
+              - action: system_log.write
+                data:
+                  level: warning
+                  logger: android_tv
+                  message: >-
+                    HTTP-Dienst der TV-Benachrichtigungs-App bleibt unerreichbar.

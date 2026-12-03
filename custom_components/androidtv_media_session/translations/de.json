@@ -11,7 +11,8 @@
           "remote_entity": "Android-TV-Remote-Fernbedienung",
           "volume_entity": "Media-Player fuer Lautstaerke (optional)",
           "poll_interval": "Zusaetzliches Abfrageintervall (Sekunden)",
-          "cover_lookup": "Externe TVmaze-Cover (sendet Titel an TVmaze)"
+          "cover_lookup": "Externe TVmaze-Cover (sendet Titel an TVmaze)",
+          "prime_lookup": "Prime-Inhalts-ID auf Amazon.de aufloesen (externe Abfrage)"
         }
       }
     },
@@ -30,7 +31,8 @@
         "description": "Aenderungen der Quell-Entitaeten loesen sofortige Abfragen aus. Das zusaetzliche Intervall erfasst nicht gemeldete Aenderungen. TVmaze-Cover senden den aktuellen Serientitel ausserhalb deines LANs.",
         "data": {
           "poll_interval": "Zusaetzliches Abfrageintervall (Sekunden)",
-          "cover_lookup": "Externe TVmaze-Cover (sendet Titel an TVmaze)"
+          "cover_lookup": "Externe TVmaze-Cover (sendet Titel an TVmaze)",
+          "prime_lookup": "Prime-Inhalts-ID auf Amazon.de aufloesen (externe Abfrage)"
         }
       }
     }

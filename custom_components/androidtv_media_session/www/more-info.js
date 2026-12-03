@@ -47,6 +47,9 @@ class AndroidTVMediaSessionMoreInfo extends HTMLElement {
     }
     Object.assign(this._control, this._properties, { stateObj: displayState });
     const source = state?.attributes.media_image_source;
+    this._source.textContent = source?.startsWith("https://www.amazon.de/")
+      ? "Cover: Prime Video"
+      : "Cover: TVmaze";
     this._source.style.display =
       source && state.attributes.entity_picture ? "block" : "none";
     if (source) this._source.href = source;

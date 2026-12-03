@@ -19,10 +19,16 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: node --check custom_components/androidtv_media_session/www/more-info.js
+      - run: node --check local_package/www/android-tv-more-info.js
       - name: Test dialog without Lovelace helpers
         run: >-
           google-chrome --headless --disable-gpu --no-sandbox
           --dump-dom "file://$PWD/tests/dialog.html"
+          | grep 'body data-result="passed"'
+      - name: Test local satellite dialog
+        run: >-
+          google-chrome --headless --disable-gpu --no-sandbox
+          --dump-dom "file://$PWD/tests/local_dialog.html"
           | grep 'body data-result="passed"'
   tests:
     runs-on: ubuntu-latest

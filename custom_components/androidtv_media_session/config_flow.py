@@ -13,6 +13,7 @@ from .const import (
     CONF_ADB_ENTITY,
     CONF_COVER_LOOKUP,
     CONF_POLL_INTERVAL,
+    CONF_PRIME_LOOKUP,
     CONF_REMOTE_ENTITY,
     CONF_VOLUME_ENTITY,
     DEFAULT_POLL_INTERVAL,
@@ -33,6 +34,9 @@ def options_schema(defaults: dict[str, Any]) -> dict:
         ),
         vol.Required(
             CONF_COVER_LOOKUP, default=defaults.get(CONF_COVER_LOOKUP, False)
+        ): selector.BooleanSelector(),
+        vol.Required(
+            CONF_PRIME_LOOKUP, default=defaults.get(CONF_PRIME_LOOKUP, False)
         ): selector.BooleanSelector(),
     }
 

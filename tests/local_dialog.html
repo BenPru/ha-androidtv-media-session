@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>TV dialog test</title>
+<script>
+  customElements.define("more-info-content", class extends HTMLElement {});
+</script>
+<script src="../local_package/www/android-tv-more-info.js"></script>
+<body>
+<script>
+  (async () => {
+    try {
+      await customElements.whenDefined("more-info-android-tv-local");
+      const state = {
+        entity_id: "media_player.example",
+        state: "playing",
+        attributes: {
+          media_title: "Example Show",
+          media_content_type: "tvshow",
+          media_series_title: "Example Show",
+          media_season: "2",
+          media_episode: "11",
+          media_subtitle: "S2:F11 Episode 11",
+          custom_ui_more_info: "more-info-android-tv-local",
+          entity_picture: "/test.jpg",
+          media_image_source: "https://www.tvmaze.com/shows/123/example",
+          supported_features: 21949,
+        },
+      };
+      const original = JSON.stringify(state);
+      const element = document.createElement("more-info-android-tv-local");
+      const hass = { states: { [state.entity_id]: state } };
+      element.hass = hass;
+      element.stateObj = state;
+      document.body.append(element);
+      await element._loading;
+      const control = element.shadowRoot.querySelector("more-info-content");
+      const assert = (condition, message) => {
+        if (!condition) throw new Error(message);
+      };
+      assert(control.stateObj.attributes.media_playlist === "S2:F11 Episode 11",
+        "Original subtitle was not forwarded");
+      assert(control.stateObj.entity_id === state.entity_id, "Control target changed");
+      assert(control.hass === hass, "HA connection changed");
+      assert(!("custom_ui_more_info" in control.stateObj.attributes),
+        "Custom dialog would recurse into itself");
+      assert(JSON.stringify(state) === original, "Backend state was mutated");
+      assert(!element.shadowRoot.querySelector("a").hidden, "Missing attribution");
+      const liveTv = {
+        ...state,
+        attributes: {
+          ...state.attributes,
+          app_id: "com.tcl.tv",
+          media_image_source: "https://www.ardmediathek.de/",
+        },
+      };
+      element.stateObj = liveTv;
+      assert(!(control.stateObj.attributes.supported_features & (1 | 4096 | 16384)),
+        "Live TV still offers pause/play/stop");
+      assert((control.stateObj.attributes.supported_features & (4 | 16 | 32)) === (4 | 16 | 32),
+        "Live TV lost volume or channel controls");
+      assert(liveTv.attributes.supported_features === 21949, "Backend capabilities mutated");
+      assert(element.shadowRoot.querySelector("a").textContent === "Bild: ARD Mediathek",
+        "Incorrect broadcaster image attribution");
+      element.stateObj = state;
+      assert(control.stateObj.attributes.supported_features === 21949,
+        "Streaming pause did not return");
+      element.stateObj = { ...state, attributes: { media_title: "Another title" } };
+      assert(control.stateObj.attributes.media_playlist === undefined,
+        "Old subtitle survived a title change");
+      assert(element.shadowRoot.querySelector("a").hidden, "Old image source survived");
+      document.body.dataset.result = "passed";
+      document.body.append("TV dialog tests passed");
+    } catch (error) {
+      document.body.dataset.result = "failed";
+      document.body.append(String(error));
+    }
+  })();
+</script>

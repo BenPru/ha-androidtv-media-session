@@ -2,15 +2,40 @@
 
 Read the current title, original episode subtitle, **total duration** and playback
 position from an Android TV's full MediaSession metadata over your **existing
-Android Debug Bridge integration**. No TV app, root, MQTT broker, Java installation
-on Home Assistant, or second ADB connection is required.
+Android Debug Bridge integration**. The HACS integration requires no TV app,
+root, MQTT broker, Java installation on Home Assistant, or second ADB connection.
+The separate optional local satellite package includes a small EPG-reader APK.
 
 **Early release.** Live-tested on one TCL Android 12 TV: Disney+ provides title
 and duration; Netflix and Prime Video provide playback state and position
-**but no title or duration**. This integration cannot recover
-metadata an app never publishes. Hidden Android Binder interfaces can differ
+**but no title or duration in MediaSession**. Prime content IDs can optionally
+be resolved against Amazon.de for the exact catalog title, runtime and cover.
+Hidden Android Binder interfaces can differ
 between firmware versions; errors are surfaced as unavailable entities, not
 invented or stale media data.
+
+## Release 0.2.0: two separate installation paths
+
+This release publishes both the HACS integration and the separately developed,
+live-tested [local YAML package](local_package/README.md). They are **alternatives**,
+not two layers to enable for the same TV.
+
+| Feature | HACS integration | Local YAML package |
+| --- | --- | --- |
+| Disney+ metadata and progress | Yes | Yes |
+| Opt-in exact-ID Prime metadata and cover | Yes | Yes |
+| TVmaze series covers | Opt-in | External lookups enabled by installing the example |
+| Disney film posters via Wikipedia | Not yet | Yes |
+| TCL satellite EPG, programme images and channel logos | Not yet | Yes, with the supplied EPG helper APK |
+| Satellite channel/volume controls without pause | Not yet | Yes |
+| Power-sensor standby detection, reconnect and wake fallback | Not yet | Yes, after configuring the placeholders |
+| TV timer notifications and notification-app startup | Not included | Optional example, using Notifications for Android TV |
+
+The local package is an anonymized deployment template, **not an automatic HACS
+migration**. Its entities, host, MAC and config-entry IDs must be configured before
+use. No production configuration, credentials, signing keys, databases or images
+from the tested installation are included. The local package and helper APK are
+also attached to the GitHub release.
 
 ## What it adds
 
@@ -40,10 +65,12 @@ Android TV or future app release.
 | --- | --- | --- | --- | --- |
 | Disney+ | Verified | Verified | Verified | Verified |
 | Netflix | Verified | Not published | Not published | Play / pause verified |
-| Prime Video | Verified | Not published | Not published | Not tested |
+| Prime Video | Verified | Verified via optional exact-ID lookup | Verified via catalog lookup | Not tested |
 
-During actual Netflix movie playback, both the full Binder metadata object and
-the media-session queue were empty. Pausing did not make metadata appear. The
+During actual Netflix movie playback, the full Binder metadata object,
+session extras, playback-state extras, media-session queue and launch
+PendingIntent were all absent. No stable content ID was available through those
+interfaces. Pausing did not make metadata appear. The
 local Watch Next database and Cast receiver supplied no alternative metadata,
 and the native Netflix Gibbon overlay exposed no accessible text even while
 paused. Screenshot capture also returned no usable image in this setup.
@@ -53,13 +80,29 @@ Title, cover, total duration, remaining time and estimated end stay unknown.
 This is not a Home Assistant loading error. The integration does not fill the
 gap with the previous app's title or a guessed runtime from a search result.
 
+A subsequent 120-second, read-only logcat capture started before loading another
+Netflix title also yielded no title or content ID. The Netflix process did not
+restart during that test. This is a result for the tested release build, not a
+claim that every possible Netflix build or interface behaves identically.
+
 Prime Video was checked during actual movie playback after pre-roll advertising.
 Its `DISPLAY_TITLE` remained empty and standard `DURATION` was `-1`. A complete
 field inventory also found Amazon's session extra `com.amazon.media.MEDIA_LENGTH`,
 but that too was `-1`. The session provides a stable media ID and an advancing
 position, not a usable title or runtime. Accessible local program records and the
-visible UI hierarchy supplied no alternative metadata. The expanded player
-therefore shows elapsed position with total duration explicitly marked unknown.
+visible UI hierarchy supplied no alternative metadata. However, the published
+`amzn1.dv.gti` media ID resolves to an Amazon detail page. With optional Prime
+lookup enabled, the integration reads the catalog record whose `catalogId`
+**exactly matches** that ID, including runtime in seconds and artwork. Live
+MediaSession values always take priority over catalog values.
+
+The public Amazon page sometimes returns HTTP 503. Successful results are cached
+for seven days; errors are logged, exposed as `prime_lookup_status: error` and
+retried no more often than every five minutes. Requests run independently of ADB
+polling. Changing content or apps immediately invalidates the previous result.
+While lookup is unavailable, elapsed position remains usable without a fake total.
+Catalog runtime excludes advertisements; estimated end time cannot predict future
+ad breaks. The source URL is exposed as `media_metadata_source`.
 
 ## Requirements
 
@@ -85,12 +128,15 @@ expose its port to the internet.
    Optionally choose a different media player as the volume source.
 6. Leave **External TVmaze covers** disabled for LAN-only operation, or explicitly
    enable it to send series titles to TVmaze.
+7. Optionally enable **Resolve Prime content IDs on Amazon.de**. This sends only
+   the currently reported Prime content ID to Amazon.de and retrieves public
+   catalog metadata without login credentials or account cookies.
 
 This is a **HACS custom repository**, not a claim of inclusion in the default HACS
 catalog. For manual installation, copy `custom_components/androidtv_media_session`
 into your HA configuration's `custom_components` folder and restart.
 
-Options allow changing the polling interval and cover consent. Rename the device
+Options allow changing the polling interval, Prime lookup and cover consent. Rename the device
 or entities through Home Assistant. To select different source entities, remove
 and re-add this integration; do not remove your existing TV integrations.
 
@@ -108,6 +154,11 @@ External covers are **off by default**. When enabled:
   position or pause updates. Failures are logged and exposed in `cover_status`.
 - TVmaze is series-focused: movie artwork and season-specific artwork are not
   guaranteed. The dialog links to the source as `Cover: TVmaze`.
+
+Prime lookup is a separate **off-by-default** external option. It fetches the
+public German Amazon catalog (`www.amazon.de`) and its artwork
+(`m.media-amazon.com`), even if TVmaze covers are disabled. Regional titles or
+availability can differ outside Germany. It requires no Amazon login.
 
 All playback metadata otherwise stays on your LAN. There is no telemetry.
 No native artwork is extracted by the current Android helper.

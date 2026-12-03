@@ -1,0 +1,663 @@
+shell_command:
+  android_tv_prime:
+    python3 /config/android_tv_media/prime_lookup.py '{{ content_id | to_json | base64_encode }}'
+  android_tv_cover: >-
+    python3 /config/android_tv_media/cover.py '{{ request | to_json | base64_encode }}'
+
+automation:
+  - id: android_tv_medien_aktualisieren
+    alias: Android TV - Mediendaten aktualisieren
+    mode: restart
+    triggers:
+      - trigger: event
+        event_type: android_tv_refresh
+      - trigger: time_pattern
+        seconds: "/5"
+        id: safety_poll
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id:
+          - remote.android_tv
+          - media_player.android_tv_remote
+          - media_player.android_tv_adb
+          - binary_sensor.android_tv_ausgeschaltet
+        to: null
+      - trigger: state
+        entity_id: remote.android_tv
+        attribute: current_activity
+      - trigger: state
+        entity_id: media_player.android_tv_remote
+        attribute: app_id
+      - trigger: state
+        entity_id: media_player.android_tv_adb
+        attribute: app_name
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.id | default('') != 'safety_poll'
+             or this.attributes.current | default(0) | int == 0 }}
+    actions:
+      - variables:
+          tv_data:
+            state: unavailable
+          adb_result: {}
+      - choose:
+          - conditions: >-
+              {{ is_state('remote.android_tv', 'off')
+                 or is_state('binary_sensor.android_tv_ausgeschaltet', 'on') }}
+            sequence:
+              - variables:
+                  tv_data:
+                    state: "off"
+          - conditions: >-
+              {{ has_value('remote.android_tv')
+                 and has_value('media_player.android_tv_adb') }}
+            sequence:
+              - action: androidtv.adb_command
+                target:
+                  entity_id: media_player.android_tv_adb
+                data:
+                  command: !include ../android_tv_media/command.yaml
+                response_variable: adb_result
+                continue_on_error: true
+              - variables:
+                  adb_payload: >-
+                    {{ adb_result.get('media_player.android_tv_adb')
+                       if adb_result is mapping else none }}
+                  parsed: >-
+                    {{ adb_payload.get('adb_response') | from_json(none)
+                       if adb_payload is mapping
+                       and adb_payload.get('adb_response') is string else none }}
+              - if: >-
+                  {{ parsed is mapping and parsed.get('state')
+                     in ['idle', 'playing', 'paused', 'buffering'] }}
+                then:
+                  - variables:
+                      tv_data: >-
+                        {% set prime = states.sensor.android_tv_prime %}
+                        {% if parsed.get('app_id') == 'com.amazon.amazonvideo.livingroom'
+                           and parsed.get('content_id')
+                           and parsed.get('state') in ['playing', 'paused', 'buffering']
+                           and prime is not none and prime.state == 'matched'
+                           and prime.attributes.get('content_id') == parsed.get('content_id') %}
+                          {{ dict(parsed,
+                             title=parsed.get('title') or prime.attributes.get('title'),
+                             duration=parsed.get('duration') or prime.attributes.get('duration'),
+                             metadata_source=prime.attributes.get('source')) }}
+                        {% else %}
+                          {{ parsed }}
+                        {% endif %}
+                else:
+                  - action: system_log.write
+                    data:
+                      level: error
+                      logger: android_tv
+                      message: >-
+                        ADB-Medienabfrage fehlgeschlagen: {{
+                          (adb_payload.get('adb_response')
+                           if adb_payload is mapping else none)
+                          | default('Keine Antwort', true)
+                          | string | truncate(300) }}
+      - event: android_tv_media_updated
+        event_data:
+          media: "{{ tv_data }}"
+
+  - id: android_tv_cover_aktualisieren
+    alias: Android TV - Cover aktualisieren
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: sensor.android_tv_medien
+        attribute: media_title
+      - trigger: state
+        entity_id: sensor.android_tv_medien
+        attribute: app_id
+      - trigger: state
+        entity_id: sensor.android_tv_medien
+        attribute: channel_name
+      - trigger: state
+        entity_id: sensor.android_tv_medien
+        attribute: media_content_id
+      - trigger: time_pattern
+        minutes: "/30"
+      - trigger: homeassistant
+        event: start
+    actions:
+      - variables:
+          title: "{{ state_attr('sensor.android_tv_medien', 'media_title') }}"
+          app_id: "{{ state_attr('sensor.android_tv_medien', 'app_id') }}"
+          channel_name: "{{ state_attr('sensor.android_tv_medien', 'channel_name') }}"
+          content_id: "{{ state_attr('sensor.android_tv_medien', 'media_content_id') }}"
+          is_movie: >-
+            {{ app_id == 'com.disney.disneyplus'
+               and state_attr('sensor.android_tv_medien', 'media_season') is none
+               and not state_attr('sensor.android_tv_medien', 'media_subtitle') }}
+          cover:
+            status: no_title
+            image_url: null
+            source: null
+      - if: "{{ title is string and title | length > 0 }}"
+        then:
+          - action: shell_command.android_tv_cover
+            data:
+              request:
+                title: "{{ title }}"
+                app_id: "{{ app_id }}"
+                channel_name: "{{ channel_name }}"
+                is_movie: "{{ is_movie }}"
+            response_variable: cover_result
+          - variables:
+              cover: "{{ cover_result.stdout | from_json }}"
+          - if: "{{ cover_result.returncode != 0 }}"
+            then:
+              - action: system_log.write
+                data:
+                  level: error
+                  logger: android_tv
+                  message: "Cover-Suche fehlgeschlagen: {{ cover_result.stderr }}"
+      - event: android_tv_cover_updated
+        event_data:
+          cover: "{{ dict(cover, title=title, app_id=app_id, channel_name=channel_name, content_id=content_id) }}"
+
+  - id: android_tv_prime_aufloesen
+    alias: Android TV - Prime-ID aufloesen
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: sensor.android_tv_medien
+        attribute: media_content_id
+      - trigger: state
+        entity_id: sensor.android_tv_medien
+        attribute: app_id
+      - trigger: time_pattern
+        minutes: "/5"
+      - trigger: homeassistant
+        event: start
+    actions:
+      - variables:
+          content_id: "{{ state_attr('sensor.android_tv_medien', 'media_content_id') }}"
+          prime_data:
+            status: no_content
+      - if: >-
+          {{ state_attr('sensor.android_tv_medien', 'app_id')
+             == 'com.amazon.amazonvideo.livingroom'
+             and content_id is string
+             and content_id is match('^amzn1[.]dv[.]gti[.][0-9a-fA-F-]{36}$') }}
+        then:
+          - action: shell_command.android_tv_prime
+            data:
+              content_id: "{{ content_id }}"
+            response_variable: prime_result
+          - variables:
+              prime_data: "{{ prime_result.stdout | from_json }}"
+          - if: "{{ prime_result.returncode != 0 }}"
+            then:
+              - action: system_log.write
+                data:
+                  level: warning
+                  logger: android_tv
+                  message: "Prime-ID-Aufloesung fehlgeschlagen: {{ prime_result.stderr }}"
+      - event: android_tv_prime_updated
+        event_data:
+          prime: "{{ dict(prime_data, content_id=content_id) }}"
+      - event: android_tv_refresh
+
+  - id: android_tv_adb_wiederverbinden
+    alias: Android TV - ADB nach Aufwachen wiederverbinden
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: remote.android_tv
+        to: "on"
+        for: "00:00:10"
+      - trigger: state
+        entity_id: media_player.android_tv_adb
+        to: unavailable
+        for: "00:00:15"
+      - trigger: time_pattern
+        minutes: "/1"
+    conditions:
+      - condition: state
+        entity_id: remote.android_tv
+        state: "on"
+      - condition: state
+        entity_id: media_player.android_tv_adb
+        state: unavailable
+      - condition: template
+        value_template: >-
+          {{ as_timestamp(now()) -
+             as_timestamp(this.attributes.last_triggered, 0) >= 60 }}
+    actions:
+      - action: system_log.write
+        data:
+          level: warning
+          logger: android_tv
+          message: TV ist eingeschaltet, aber ADB nicht erreichbar. ADB-Verbindung wird neu aufgebaut.
+      - action: homeassistant.reload_config_entry
+        data:
+          entry_id: ADB_CONFIG_ENTRY_ID
+      - wait_template: "{{ has_value('media_player.android_tv_adb') }}"
+        timeout: "00:00:20"
+      - if: "{{ wait.completed }}"
+        then:
+          - event: android_tv_refresh
+        else:
+          - action: system_log.write
+            data:
+              level: warning
+              logger: android_tv
+              message: ADB ist weiterhin nicht erreichbar. Neuer Versuch bei eingeschaltetem TV in einer Minute.
+
+  - id: android_tv_remote_wiederverbinden
+    alias: Android TV - Remote nach Neustart wiederverbinden
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.android_tv_power
+        above: 10
+        for: "00:00:05"
+      - trigger: state
+        entity_id: remote.android_tv
+        to: unavailable
+        for: "00:00:10"
+      - trigger: time_pattern
+        seconds: "/30"
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ not has_value('remote.android_tv')
+             and states('sensor.android_tv_power') | float(0) > 10
+             and not is_state('switch.android_tv_power', 'off')
+             and as_timestamp(now()) -
+                 as_timestamp(this.attributes.last_triggered, 0) >= 60 }}
+    actions:
+      - action: system_log.write
+        data:
+          level: warning
+          logger: android_tv
+          message: TV verbraucht Betriebsleistung. Remote-Verbindung wird neu aufgebaut.
+      - action: homeassistant.reload_config_entry
+        data:
+          entry_id: REMOTE_CONFIG_ENTRY_ID
+      - wait_template: "{{ has_value('remote.android_tv') }}"
+        timeout: "00:00:20"
+        continue_on_timeout: true
+      - if: "{{ wait.completed }}"
+        then:
+          - event: android_tv_refresh
+        else:
+          - action: system_log.write
+            data:
+              level: warning
+              logger: android_tv
+              message: Remote bleibt unerreichbar. Wiederholung bei Betriebsleistung in einer Minute.
+
+template:
+  - binary_sensor:
+      - name: Android TV ausgeschaltet
+        unique_id: android_tv_ausgeschaltet
+        delay_on: "00:00:05"
+        availability: >-
+          {{ has_value('remote.android_tv') or has_value('switch.android_tv_power')
+             or has_value('sensor.android_tv_power') }}
+        state: >-
+          {% set power = states('sensor.android_tv_power') | float(none) %}
+          {{ is_state('remote.android_tv', 'off') or is_state('switch.android_tv_power', 'off')
+             or (not is_state('remote.android_tv', 'on')
+                 and power is number and 0 <= power <= 8) }}
+
+  - triggers:
+      - trigger: event
+        event_type: android_tv_prime_updated
+    sensor:
+      - name: Android TV Prime
+        unique_id: android_tv_prime
+        state: "{{ trigger.event.data.prime.status }}"
+        attributes:
+          content_id: "{{ trigger.event.data.prime.get('content_id') }}"
+          title: "{{ trigger.event.data.prime.get('title') }}"
+          duration: "{{ trigger.event.data.prime.get('duration') }}"
+          image_url: "{{ trigger.event.data.prime.get('image_url') }}"
+          source: "{{ trigger.event.data.prime.get('source') }}"
+          error: "{{ trigger.event.data.prime.get('error') }}"
+
+  - triggers:
+      - trigger: event
+        event_type: android_tv_media_updated
+    variables:
+      tv_data: "{{ trigger.event.data.media }}"
+    sensor:
+      - name: Android TV Medien
+        unique_id: android_tv_medien
+        icon: mdi:television-play
+        availability: "{{ tv_data.state != 'unavailable' }}"
+        state: "{{ tv_data.state }}"
+        attributes:
+          sampled_at: "{{ now().isoformat() }}"
+          app_id: "{{ tv_data.get('app_id') }}"
+          media_title: "{{ tv_data.get('title') }}"
+          media_subtitle: "{{ tv_data.get('subtitle') }}"
+          media_content_id: "{{ tv_data.get('content_id') }}"
+          metadata_source: "{{ tv_data.get('metadata_source') }}"
+          media_duration: "{{ tv_data.get('duration') }}"
+          media_position: "{{ tv_data.get('position') }}"
+          media_series_title: "{{ tv_data.get('series_title') }}"
+          media_season: "{{ tv_data.get('season') }}"
+          media_episode: "{{ tv_data.get('episode') }}"
+          playback_speed: "{{ tv_data.get('playback_speed') }}"
+          channel_name: "{{ tv_data.get('channel_name') }}"
+          channel_number: "{{ tv_data.get('channel_number') }}"
+          delivery_type: "{{ tv_data.get('delivery_type') }}"
+          program_start: "{{ tv_data.get('program_start') }}"
+          program_end: "{{ tv_data.get('program_end') }}"
+          program_description: "{{ tv_data.get('description') }}"
+          epg_status: "{{ tv_data.get('epg_status') }}"
+          tv_input_id: "{{ tv_data.get('input_id') }}"
+          epg_current_entries: "{{ tv_data.get('epg_current_entries') }}"
+
+  - media_player:
+      - name: Android TV
+        unique_id: android_tv_combined
+        device_class: tv
+        availability: >-
+          {{ is_state('remote.android_tv', 'off')
+             or is_state('binary_sensor.android_tv_ausgeschaltet', 'on')
+             or is_state('remote.android_tv', 'on')
+             or (has_value('media_player.android_tv_adb')
+                 and not is_state('media_player.android_tv_adb', 'off')) }}
+        state: >-
+          {% if is_state('remote.android_tv', 'off')
+             or is_state('binary_sensor.android_tv_ausgeschaltet', 'on') %}
+            off
+          {% elif states('sensor.android_tv_medien')
+                    in ['playing', 'paused', 'idle', 'buffering']
+             and as_timestamp(now()) -
+                 as_timestamp(state_attr('sensor.android_tv_medien', 'sampled_at'), 0) < 60
+             and state_attr('sensor.android_tv_medien', 'app_id')
+                 == state_attr('remote.android_tv', 'current_activity') %}
+            {{ states('sensor.android_tv_medien') }}
+          {% else %}
+            on
+          {% endif %}
+        app_id: "{{ state_attr('sensor.android_tv_medien', 'app_id') }}"
+        app_name: >-
+          {% set app = state_attr('sensor.android_tv_medien', 'app_id') %}
+          {% if app == 'com.tcl.tv' %}
+            {{ 'Satellit' if state_attr('sensor.android_tv_medien', 'delivery_type')
+                 in ['TYPE_DVB_S', 'TYPE_DVB_S2'] else 'Live-TV' }}
+          {% else %}
+            {{ {'com.disney.disneyplus': 'Disney+', 'com.netflix.ninja': 'Netflix',
+                'com.amazon.amazonvideo.livingroom': 'Prime Video'}.get(app, app) }}
+          {% endif %}
+        media_title: "{{ state_attr('sensor.android_tv_medien', 'media_title') }}"
+        media_channel: "{{ state_attr('sensor.android_tv_medien', 'channel_name') }}"
+        media_series_title: "{{ state_attr('sensor.android_tv_medien', 'media_series_title') }}"
+        media_season: "{{ state_attr('sensor.android_tv_medien', 'media_season') }}"
+        media_episode: "{{ state_attr('sensor.android_tv_medien', 'media_episode') }}"
+        media_content_id: "{{ state_attr('sensor.android_tv_medien', 'media_content_id') }}"
+        media_content_type: >-
+          {{ ('tvshow' if state_attr('sensor.android_tv_medien', 'media_season')
+              is not none else 'video')
+             if state_attr('sensor.android_tv_medien', 'media_title') is not none else none }}
+        media_duration: "{{ state_attr('sensor.android_tv_medien', 'media_duration') }}"
+        media_position: "{{ state_attr('sensor.android_tv_medien', 'media_position') }}"
+        # The proxy must not resolve this through the outdated HA internal URL.
+        media_image_url: >-
+          {% set image = state_attr('sensor.android_tv_cover', 'image_url') %}
+          {% set prime_image = state_attr('sensor.android_tv_prime', 'image_url') %}
+          {% if prime_image and is_state('sensor.android_tv_prime', 'matched')
+             and state_attr('sensor.android_tv_medien', 'app_id')
+                 == 'com.amazon.amazonvideo.livingroom'
+             and state_attr('sensor.android_tv_prime', 'content_id')
+                 == state_attr('sensor.android_tv_medien', 'media_content_id') %}
+            {{ prime_image }}
+          {% else %}
+            {{ 'http://127.0.0.1:8123' ~ image
+             if image and state_attr('sensor.android_tv_cover', 'title')
+                == state_attr('sensor.android_tv_medien', 'media_title')
+                and state_attr('sensor.android_tv_cover', 'app_id')
+                == state_attr('sensor.android_tv_medien', 'app_id')
+                and state_attr('sensor.android_tv_cover', 'content_id')
+                == state_attr('sensor.android_tv_medien', 'media_content_id')
+                and (state_attr('sensor.android_tv_medien', 'app_id') != 'com.tcl.tv'
+                     or state_attr('sensor.android_tv_cover', 'channel_name')
+                     == state_attr('sensor.android_tv_medien', 'channel_name')) else none }}
+          {% endif %}
+        volume_level: "{{ state_attr('media_player.android_tv_adb', 'volume_level') }}"
+        is_volume_muted: "{{ state_attr('media_player.android_tv_adb', 'is_volume_muted') }}"
+        attributes:
+          custom_ui_more_info: more-info-android-tv-local
+          media_subtitle: "{{ state_attr('sensor.android_tv_medien', 'media_subtitle') }}"
+          media_metadata_source: "{{ state_attr('sensor.android_tv_medien', 'metadata_source') }}"
+          media_image_source: >-
+            {% set source = state_attr('sensor.android_tv_medien', 'metadata_source') %}
+            {{ source if source is string and source.startswith('https://www.amazon.de/')
+               else (state_attr('sensor.android_tv_cover', 'source')
+               if state_attr('sensor.android_tv_cover', 'title')
+                  == state_attr('sensor.android_tv_medien', 'media_title')
+                  and state_attr('sensor.android_tv_cover', 'app_id')
+                  == state_attr('sensor.android_tv_medien', 'app_id')
+                  and state_attr('sensor.android_tv_cover', 'content_id')
+                  == state_attr('sensor.android_tv_medien', 'media_content_id')
+                  and (state_attr('sensor.android_tv_medien', 'app_id') != 'com.tcl.tv'
+                       or state_attr('sensor.android_tv_cover', 'channel_name')
+                       == state_attr('sensor.android_tv_medien', 'channel_name')) else none) }}
+          playback_speed: "{{ state_attr('sensor.android_tv_medien', 'playback_speed') }}"
+          tv_channel_number: "{{ state_attr('sensor.android_tv_medien', 'channel_number') }}"
+          tv_delivery_type: "{{ state_attr('sensor.android_tv_medien', 'delivery_type') }}"
+          program_start: >-
+            {% set start = state_attr('sensor.android_tv_medien', 'program_start') %}
+            {{ as_datetime(start).isoformat() if start is number else none }}
+          program_end: >-
+            {% set end = state_attr('sensor.android_tv_medien', 'program_end') %}
+            {{ as_datetime(end).isoformat() if end is number else none }}
+          program_description: "{{ state_attr('sensor.android_tv_medien', 'program_description') }}"
+          epg_status: "{{ state_attr('sensor.android_tv_medien', 'epg_status') }}"
+          epg_current_entries: "{{ state_attr('sensor.android_tv_medien', 'epg_current_entries') }}"
+        turn_on:
+          - if: "{{ is_state('switch.android_tv_power', 'off') }}"
+            then:
+              - action: switch.turn_on
+                target:
+                  entity_id: switch.android_tv_power
+          - if: "{{ has_value('remote.android_tv') }}"
+            then:
+              - action: remote.turn_on
+                target:
+                  entity_id: remote.android_tv
+            else:
+              - repeat:
+                  count: 3
+                  sequence:
+                    - action: wake_on_lan.send_magic_packet
+                      data:
+                        mac: "00:00:00:00:00:00"
+                        broadcast_address: 192.0.2.255
+                    - delay:
+                        seconds: 1
+              - action: homeassistant.reload_config_entry
+                data:
+                  entry_id: REMOTE_CONFIG_ENTRY_ID
+              - wait_template: "{{ has_value('remote.android_tv') }}"
+                timeout: "00:00:15"
+                continue_on_timeout: true
+              - if: "{{ is_state('remote.android_tv', 'off') }}"
+                then:
+                  - action: remote.turn_on
+                    target:
+                      entity_id: remote.android_tv
+          - wait_template: "{{ is_state('remote.android_tv', 'on') }}"
+            timeout: "00:00:45"
+            continue_on_timeout: true
+          - if: "{{ not wait.completed }}"
+            then:
+              - action: system_log.write
+                data:
+                  level: warning
+                  logger: android_tv
+                  message: >-
+                    TV wurde zum Einschalten aufgefordert, ist aber noch nicht
+                    erreichbar. Wake-on-LAN-/Netzwerk-Standby-Einstellungen pruefen.
+          - event: android_tv_refresh
+        turn_off:
+          - action: remote.turn_off
+            target:
+              entity_id: remote.android_tv
+          - event: android_tv_refresh
+        media_play:
+          - action: remote.send_command
+            target:
+              entity_id: remote.android_tv
+            data:
+              command: MEDIA_PLAY
+          - event: android_tv_refresh
+        media_pause:
+          - if: >-
+              {{ is_state_attr('remote.android_tv', 'current_activity', 'com.tcl.tv')
+                 and '.TunerInputService/' in
+                     (state_attr('sensor.android_tv_medien', 'tv_input_id') or '') }}
+            then:
+              - stop: Live-TV kann nicht pausiert werden.
+                error: true
+          - action: remote.send_command
+            target:
+              entity_id: remote.android_tv
+            data:
+              command: MEDIA_PAUSE
+          - event: android_tv_refresh
+        media_stop:
+          - action: remote.send_command
+            target:
+              entity_id: remote.android_tv
+            data:
+              command: MEDIA_STOP
+          - event: android_tv_refresh
+        media_next_track:
+          - if: >-
+              {{ is_state_attr('remote.android_tv', 'current_activity', 'com.tcl.tv')
+                 and '.TunerInputService/' in
+                     (state_attr('sensor.android_tv_medien', 'tv_input_id') or '') }}
+            then:
+              - action: androidtv.adb_command
+                target:
+                  entity_id: media_player.android_tv_adb
+                data:
+                  command: input keyevent 166
+            else:
+              - action: remote.send_command
+                target:
+                  entity_id: remote.android_tv
+                data:
+                  command: MEDIA_NEXT
+          - event: android_tv_refresh
+        media_previous_track:
+          - if: >-
+              {{ is_state_attr('remote.android_tv', 'current_activity', 'com.tcl.tv')
+                 and '.TunerInputService/' in
+                     (state_attr('sensor.android_tv_medien', 'tv_input_id') or '') }}
+            then:
+              - action: androidtv.adb_command
+                target:
+                  entity_id: media_player.android_tv_adb
+                data:
+                  command: input keyevent 167
+            else:
+              - action: remote.send_command
+                target:
+                  entity_id: remote.android_tv
+                data:
+                  command: MEDIA_PREVIOUS
+          - event: android_tv_refresh
+        volume_up:
+          - action: media_player.volume_up
+            target:
+              entity_id: media_player.android_tv_adb
+        volume_down:
+          - action: media_player.volume_down
+            target:
+              entity_id: media_player.android_tv_adb
+        volume_set:
+          - action: media_player.volume_set
+            target:
+              entity_id: media_player.android_tv_adb
+            data:
+              volume_level: "{{ volume_level }}"
+        volume_mute:
+          - action: media_player.volume_mute
+            target:
+              entity_id: media_player.android_tv_adb
+            data:
+              is_volume_muted: "{{ is_volume_muted }}"
+
+    sensor:
+      - name: Android TV Aktuelle Wiedergabe
+        unique_id: android_tv_current_media
+        icon: mdi:television-play
+        availability: "{{ has_value('media_player.android_tv') }}"
+        state: >-
+          {% set app = state_attr('media_player.android_tv', 'app_name') %}
+          {% set title = state_attr('media_player.android_tv', 'media_title') %}
+          {% if is_state('media_player.android_tv', 'off') %}
+            Aus
+          {% elif title %}
+            {{ ((app or 'TV') ~ ': ' ~ title)[:255] }}
+          {% else %}
+            {{ app or 'Keine Wiedergabe' }}
+          {% endif %}
+      - name: Android TV Restlaufzeit
+        unique_id: android_tv_remaining
+        device_class: duration
+        unit_of_measurement: s
+        icon: mdi:timer-sand
+        availability: >-
+          {{ states('media_player.android_tv') in ['playing', 'paused', 'buffering']
+             and state_attr('media_player.android_tv', 'media_duration') is number
+             and state_attr('media_player.android_tv', 'media_position') is number }}
+        state: >-
+          {% set duration = state_attr('media_player.android_tv', 'media_duration') %}
+          {% set position = state_attr('media_player.android_tv', 'media_position') %}
+          {% set program_end = as_timestamp(state_attr('media_player.android_tv', 'program_end'), none) %}
+          {% if program_end is not none and is_state('media_player.android_tv', 'playing') %}
+            {{ [0, program_end - as_timestamp(now())] | max | round(0) | int }}
+          {% elif duration is number and position is number %}
+            {% set updated = as_timestamp(state_attr('media_player.android_tv',
+                                                     'media_position_updated_at'), 0) %}
+            {% set speed = state_attr('media_player.android_tv', 'playback_speed') %}
+            {% set elapsed = ([0, as_timestamp(now()) - updated] | max) *
+                             (speed if speed is number else 1)
+                             if is_state('media_player.android_tv', 'playing') else 0 %}
+            {{ [0, duration - position - elapsed] | max | round(0) | int }}
+          {% else %}
+            {{ none }}
+          {% endif %}
+      - name: Android TV Voraussichtliches Ende
+        unique_id: android_tv_end_time
+        device_class: timestamp
+        icon: mdi:clock-end
+        availability: >-
+          {{ is_state('media_player.android_tv', 'playing')
+             and has_value('sensor.android_tv_restlaufzeit')
+             and (state_attr('media_player.android_tv', 'playback_speed') or 1) == 1 }}
+        state: >-
+          {% set remaining = states('sensor.android_tv_restlaufzeit') | float(none) %}
+          {% set program_end = state_attr('media_player.android_tv', 'program_end') %}
+          {{ program_end if program_end is not none else
+             ((now() + timedelta(seconds=remaining)).isoformat()
+              if remaining is not none else none) }}
+
+  - triggers:
+      - trigger: event
+        event_type: android_tv_cover_updated
+    sensor:
+      - name: Android TV Cover
+        unique_id: android_tv_cover
+        icon: mdi:image
+        state: "{{ trigger.event.data.cover.status }}"
+        attributes:
+          title: "{{ trigger.event.data.cover.get('title') }}"
+          app_id: "{{ trigger.event.data.cover.get('app_id') }}"
+          channel_name: "{{ trigger.event.data.cover.get('channel_name') }}"
+          content_id: "{{ trigger.event.data.cover.get('content_id') }}"
+          image_url: "{{ trigger.event.data.cover.get('image_url') }}"
+          source: "{{ trigger.event.data.cover.get('source') }}"

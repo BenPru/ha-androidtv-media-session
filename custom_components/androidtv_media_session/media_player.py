@@ -132,6 +132,8 @@ class MediaSessionPlayer(MediaSessionEntity, MediaPlayerEntity):
                 self.coordinator.cover.source if self.coordinator.cover else None
             ),
             "cover_status": self.coordinator.cover_status,
+            "prime_lookup_status": self.coordinator.prime_status,
+            "media_metadata_source": self.coordinator.prime_source,
         }
 
     async def _remote(self, service: str, **data: Any) -> None:

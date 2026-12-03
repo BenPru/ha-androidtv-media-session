@@ -1,0 +1,105 @@
+timer:
+  tv_off_timer:
+    name: TV off timer
+    duration: "00:30:00"
+    restore: true
+  tv_off_timer_warning:
+    name: TV off timer warning
+    duration: "00:03:00"
+    restore: true
+
+automation:
+  - id: android_tv_timer_finished
+    alias: Android TV - Ausschalt-Timer beendet
+    triggers:
+      - trigger: event
+        event_type: timer.finished
+        event_data:
+          entity_id: timer.tv_off_timer
+    actions:
+      - action: media_player.turn_off
+        target:
+          entity_id: media_player.android_tv
+    mode: single
+
+  - id: android_tv_timer_started
+    alias: Android TV - Ausschalt-Timer gestartet
+    triggers:
+      - trigger: event
+        event_type: timer.started
+        event_data:
+          entity_id: timer.tv_off_timer
+      - trigger: event
+        event_type: timer.restarted
+        event_data:
+          entity_id: timer.tv_off_timer
+    action:
+      - action: nfandroidtv.send_message
+        target:
+          entity_id: notify.android_tv
+        data:
+          title: >-
+            {{ ((as_timestamp(state_attr("timer.tv_off_timer", "finishes_at"))
+                 - now().timestamp()) / 60) | round(0) }} Minute(n)
+          message: Ausschalt Zeit aktiviert
+          background_color: green
+          duration:
+            seconds: 10
+        continue_on_error: true
+      - action: timer.start
+        target:
+          entity_id: timer.tv_off_timer_warning
+        data:
+          duration: >-
+            {{ [1, as_timestamp(state_attr("timer.tv_off_timer", "finishes_at"))
+                - now().timestamp() - 180] | max | int }}
+    mode: restart
+
+  - id: android_tv_timer_warning
+    alias: Android TV - Ausschalt-Timer Vorwarnung
+    triggers:
+      - trigger: event
+        event_type: timer.finished
+        event_data:
+          entity_id: timer.tv_off_timer_warning
+    actions:
+      - action: nfandroidtv.send_message
+        target:
+          entity_id: notify.android_tv
+        data:
+          title: >-
+            {{ ((as_timestamp(state_attr("timer.tv_off_timer", "finishes_at"))
+                 - now().timestamp()) / 60) | round(0) }} Minute(n)
+          message: noch
+          fontsize: large
+          background_color: red
+          duration:
+            seconds: 10
+        continue_on_error: true
+      - condition: template
+        value_template: >-
+          {{ as_timestamp(state_attr("timer.tv_off_timer", "finishes_at"))
+             - now().timestamp() > 60 }}
+      - action: timer.start
+        target:
+          entity_id: timer.tv_off_timer_warning
+        data:
+          duration: 60
+    mode: single
+
+  - id: android_tv_timer_cancelled
+    alias: Android TV - Ausschalt-Timer unterbrochen
+    triggers:
+      - trigger: event
+        event_type: timer.paused
+        event_data:
+          entity_id: timer.tv_off_timer
+      - trigger: event
+        event_type: timer.cancelled
+        event_data:
+          entity_id: timer.tv_off_timer
+    actions:
+      - action: timer.cancel
+        target:
+          entity_id: timer.tv_off_timer_warning
+    mode: single

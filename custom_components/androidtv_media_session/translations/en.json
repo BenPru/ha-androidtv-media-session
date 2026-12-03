@@ -11,7 +11,8 @@
           "remote_entity": "Android TV Remote remote",
           "volume_entity": "Volume media player (optional)",
           "poll_interval": "Safety polling interval (seconds)",
-          "cover_lookup": "External TVmaze covers (sends titles to TVmaze)"
+          "cover_lookup": "External TVmaze covers (sends titles to TVmaze)",
+          "prime_lookup": "Resolve Prime content IDs on Amazon.de (external request)"
         }
       }
     },
@@ -30,7 +31,8 @@
         "description": "Source changes trigger immediate refreshes. The safety poll catches changes not reported by the original entities. TVmaze covers send the current series title outside your LAN.",
         "data": {
           "poll_interval": "Safety polling interval (seconds)",
-          "cover_lookup": "External TVmaze covers (sends titles to TVmaze)"
+          "cover_lookup": "External TVmaze covers (sends titles to TVmaze)",
+          "prime_lookup": "Resolve Prime content IDs on Amazon.de (external request)"
         }
       }
     }

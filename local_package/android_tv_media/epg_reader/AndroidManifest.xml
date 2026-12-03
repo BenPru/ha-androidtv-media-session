@@ -1,0 +1,17 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.benpru.androidtv.epgreader"
+    android:versionCode="1"
+    android:versionName="0.1.0">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="31" />
+    <uses-permission android:name="android.permission.READ_TV_LISTINGS" />
+    <application android:label="Local TV EPG Reader" android:allowBackup="false"
+        android:hasCode="true">
+        <uses-library android:name="com.tcl.tvinput" android:required="false" />
+        <receiver android:name=".QueryReceiver" android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="com.benpru.androidtv.epgreader.QUERY" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

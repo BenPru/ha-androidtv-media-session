@@ -5,3 +5,10 @@ __pycache__/
 .DS_Store
 *.dex.tmp
 build/
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.p12
+*.jks
+*.keystore
