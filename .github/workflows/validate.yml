@@ -28,6 +28,7 @@ jobs:
       - name: Test local satellite dialog
         run: >-
           google-chrome --headless --disable-gpu --no-sandbox
+          --virtual-time-budget=3000
           --dump-dom "file://$PWD/tests/local_dialog.html"
           | grep 'body data-result="passed"'
   tests:

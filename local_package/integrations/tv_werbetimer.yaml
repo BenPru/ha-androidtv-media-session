@@ -1,0 +1,213 @@
+timer:
+  android_tv_werbetimer:
+    name: Android TV Werbetimer
+    duration: "00:07:00"
+    restore: true
+    icon: mdi:advertisements
+
+input_text:
+  android_tv_werbetimer:
+    name: Android TV Werbetimer Sicherung
+    max: 255
+
+automation:
+  - id: android_tv_werbetimer_beenden
+    alias: Android TV - Werbetimer beenden
+    mode: single
+    triggers:
+      - trigger: event
+        event_type: timer.finished
+        event_data:
+          entity_id: timer.android_tv_werbetimer
+      - trigger: time_pattern
+        minutes: "/1"
+    conditions:
+      - condition: template
+        value_template: >-
+          {% set saved = states('input_text.android_tv_werbetimer') | from_json(none) %}
+          {{ saved is mapping and saved.get('ends', 0) | float(0) > 0
+             and saved.get('ends', 0) | float(0) <= as_timestamp(now()) }}
+    actions:
+      - action: script.android_tv_werbetimer_zurueck
+
+script:
+  android_tv_werbetimer:
+    alias: Werbetimer
+    description: Sieben Minuten Werbepause; erneutes Starten schaltet sofort zurueck.
+    mode: single
+    icon: mdi:advertisements
+    sequence:
+    - if: >-
+        {{ states('input_text.android_tv_werbetimer') | from_json(none) is mapping }}
+      then:
+      - action: script.android_tv_werbetimer_zurueck
+      - stop: Werbetimer vorzeitig beendet.
+    - if: "{{ not is_state('remote.android_tv', 'on') }}"
+      then:
+      - stop: Der Fernseher ist nicht eingeschaltet.
+        error: true
+    - action: androidtv.adb_command
+      target:
+        entity_id: media_player.android_tv_adb
+      data:
+        command: !include ../android_tv_media/command.yaml
+      response_variable: adb_result
+    - action: homeassistant.update_entity
+      target:
+        entity_id: media_player.android_tv_adb
+    - variables:
+        payload: >-
+          {{ adb_result.get('media_player.android_tv_adb')
+             if adb_result is mapping else none }}
+        channel: >-
+          {{ payload.get('adb_response') | from_json(none)
+             if payload is mapping else none }}
+        muted: "{{ state_attr('media_player.android_tv_adb', 'is_volume_muted') }}"
+    - if: >-
+        {{ channel is not mapping or channel.get('app_id') != 'com.tcl.tv'
+           or channel.get('delivery_type') not in ['TYPE_DVB_S', 'TYPE_DVB_S2']
+           or channel.get('channel_id', -1) | int(-1) < 0
+           or muted is not boolean }}
+      then:
+      - stop: Satellitensender oder Stummzustand konnten nicht sicher gelesen werden.
+        error: true
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.android_tv_werbetimer
+      data:
+        value: >-
+          {{ dict(channel_id=channel.channel_id, channel=channel.channel_name,
+                  muted=muted, ends=as_timestamp(now()) + 420) | to_json }}
+    - action: timer.start
+      target:
+        entity_id: timer.android_tv_werbetimer
+      data:
+        duration: "00:07:00"
+    - action: media_player.volume_mute
+      target:
+        entity_id: media_player.android_tv
+      data:
+        is_volume_muted: true
+    - action: homeassistant.update_entity
+      target:
+        entity_id: media_player.android_tv_adb
+    - wait_template: >-
+        {{ state_attr('media_player.android_tv_adb', 'is_volume_muted') is true }}
+      timeout: "00:00:10"
+      continue_on_timeout: true
+    - if: >-
+        {{ not wait.completed }}
+      then:
+      - stop: Stummschalten fehlgeschlagen; die Sendersicherung bleibt erhalten.
+        error: true
+    - action: nfandroidtv.send_message
+      continue_on_error: true
+      target:
+        entity_id: notify.android_tv
+      data:
+        title: Werbetimer aktiviert
+        message: "7 Minuten - danach zurueck zu {{ channel.channel_name }}"
+        background_color: green
+        duration:
+          seconds: 10
+  android_tv_werbetimer_zurueck:
+    alias: Werbetimer - Sender und Ton wiederherstellen
+    mode: single
+    icon: mdi:television-classic
+    sequence:
+    - variables:
+        saved: "{{ states('input_text.android_tv_werbetimer') | from_json(none) }}"
+        restore_started: "{{ as_timestamp(now()) }}"
+    - if: >-
+        {{ saved is not mapping or saved.get('channel_id', -1) | int(-1) < 0
+           or saved.get('muted') is not boolean }}
+      then:
+      - stop: Keine gueltige Werbetimer-Sicherung vorhanden.
+        error: true
+    - if: >-
+        {{ is_state('remote.android_tv', 'off')
+           or is_state('binary_sensor.android_tv_ausgeschaltet', 'on') }}
+      then:
+      - action: timer.cancel
+        target:
+          entity_id: timer.android_tv_werbetimer
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.android_tv_werbetimer
+        data:
+          value: ""
+      - action: system_log.write
+        data:
+          level: warning
+          logger: android_tv
+          message: Werbetimer beendet, ohne den ausgeschalteten Fernseher einzuschalten.
+      - stop: Fernseher ist ausgeschaltet.
+    - if: >-
+        {{ not is_state('remote.android_tv', 'on')
+           or not has_value('media_player.android_tv_adb') }}
+      then:
+      - stop: TV-Verbindung fehlt; die Sendersicherung bleibt fuer einen erneuten Versuch erhalten.
+        error: true
+    - action: androidtv.adb_command
+      target:
+        entity_id: media_player.android_tv_adb
+      data:
+        command: >-
+          am start -W -a android.intent.action.VIEW
+          -t vnd.android.cursor.item/channel
+          -d content://android.media.tv/channel/{{ saved.channel_id | int }}
+          -n com.tcl.tv/com.tcl.player.TVActivity
+      response_variable: tune_result
+    - variables:
+        tune_payload: >-
+          {{ tune_result.get('media_player.android_tv_adb')
+             if tune_result is mapping else none }}
+    - if: >-
+        {{ tune_payload is not mapping
+           or 'Status: ok' not in (tune_payload.get('adb_response') or '') }}
+      then:
+      - stop: Senderaufruf fehlgeschlagen; die Sendersicherung bleibt erhalten.
+        error: true
+    - event: android_tv_refresh
+    - wait_template: >-
+        {{ is_state('sensor.android_tv_medien', 'playing')
+           and state_attr('sensor.android_tv_medien', 'channel_id') == saved.channel_id
+           and as_timestamp(state_attr('sensor.android_tv_medien', 'sampled_at'), 0)
+               > restore_started }}
+      timeout: "00:00:20"
+      continue_on_timeout: false
+    - action: media_player.volume_mute
+      target:
+        entity_id: media_player.android_tv
+      data:
+        is_volume_muted: "{{ saved.muted }}"
+    - action: homeassistant.update_entity
+      target:
+        entity_id: media_player.android_tv_adb
+    - wait_template: >-
+        {{ state_attr('media_player.android_tv_adb', 'is_volume_muted') == saved.muted }}
+      timeout: "00:00:10"
+      continue_on_timeout: true
+    - if: >-
+        {{ not wait.completed }}
+      then:
+      - stop: Wiederherstellen des Tons fehlgeschlagen; die Sendersicherung bleibt erhalten.
+        error: true
+    - action: timer.cancel
+      target:
+        entity_id: timer.android_tv_werbetimer
+    - action: input_text.set_value
+      target:
+        entity_id: input_text.android_tv_werbetimer
+      data:
+        value: ""
+    - action: nfandroidtv.send_message
+      continue_on_error: true
+      target:
+        entity_id: notify.android_tv
+      data:
+        title: Ende Werbetimer
+        message: "Zurueck zu {{ saved.channel }} - Ton wiederhergestellt"
+        background_color: green
+        duration:
+          seconds: 10

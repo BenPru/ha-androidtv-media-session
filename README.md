@@ -30,6 +30,8 @@ not two layers to enable for the same TV.
 | Satellite channel/volume controls without pause | Not yet | Yes |
 | Power-sensor standby detection, reconnect and wake fallback | Not yet | Yes, after configuring the placeholders |
 | TV timer notifications and notification-app startup | Not included | Optional example, using Notifications for Android TV |
+| Satellite advertising timer with channel/mute restoration | Not included | Optional seven-minute timer and dialog button |
+| Artwork click opens programme information | Not yet | Matching detail page or sender/title search |
 
 The local package is an anonymized deployment template, **not an automatic HACS
 migration**. Its entities, host, MAC and config-entry IDs must be configured before

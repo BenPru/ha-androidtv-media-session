@@ -2,7 +2,20 @@
 <meta charset="utf-8">
 <title>TV dialog test</title>
 <script>
-  customElements.define("more-info-content", class extends HTMLElement {});
+  customElements.define("more-info-media_player", class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({mode: "open"});
+      this.shadowRoot.innerHTML = '<img class="cover-image"><button>Volume</button>';
+    }
+  });
+  customElements.define("more-info-content", class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({mode: "open"});
+      this.shadowRoot.append(document.createElement("more-info-media_player"));
+    }
+  });
 </script>
 <script src="../local_package/www/android-tv-more-info.js"></script>
 <body>
@@ -11,7 +24,7 @@
     try {
       await customElements.whenDefined("more-info-android-tv-local");
       const state = {
-        entity_id: "media_player.example",
+        entity_id: "media_player.android_tv",
         state: "playing",
         attributes: {
           media_title: "Example Show",
@@ -28,7 +41,15 @@
       };
       const original = JSON.stringify(state);
       const element = document.createElement("more-info-android-tv-local");
-      const hass = { states: { [state.entity_id]: state } };
+      const calls = [];
+      const hass = {
+        states: {
+          [state.entity_id]: state,
+          "timer.android_tv_werbetimer": {state: "idle", attributes: {}},
+          "input_text.android_tv_werbetimer": {state: ""},
+        },
+        callService: async (...args) => calls.push(args),
+      };
       element.hass = hass;
       element.stateObj = state;
       document.body.append(element);
@@ -45,11 +66,13 @@
         "Custom dialog would recurse into itself");
       assert(JSON.stringify(state) === original, "Backend state was mutated");
       assert(!element.shadowRoot.querySelector("a").hidden, "Missing attribution");
+      assert(element._adTimer.hidden, "Streaming shows satellite advertising timer");
       const liveTv = {
         ...state,
         attributes: {
           ...state.attributes,
           app_id: "com.tcl.tv",
+          tv_delivery_type: "TYPE_DVB_S",
           media_image_source: "https://www.ardmediathek.de/",
         },
       };
@@ -61,7 +84,94 @@
       assert(liveTv.attributes.supported_features === 21949, "Backend capabilities mutated");
       assert(element.shadowRoot.querySelector("a").textContent === "Bild: ARD Mediathek",
         "Incorrect broadcaster image attribution");
+      assert(!element._adTimer.hidden && !element._adButton.disabled,
+        "Satellite advertising timer missing or disabled");
+      const native = control.shadowRoot.querySelector("more-info-media_player");
+      let image = native.shadowRoot.querySelector("img");
+      const opened = [];
+      window.open = (...args) => opened.push(args);
+      assert(image.getAttribute("role") === "link" && image.tabIndex === 0,
+        "Artwork is not keyboard-accessible");
+      image.click();
+      assert(opened[0][0] === "https://www.google.com/search?q=Example%20Show",
+        "ARD homepage was used instead of programme search");
+      assert(opened[0][1] === "_blank" && opened[0][2] === "noopener,noreferrer",
+        "Programme link was not opened safely in a new tab");
+      element.stateObj = {
+        ...liveTv,
+        attributes: {...liveTv.attributes, media_title:"heute journal", media_channel:"ZDF HD",
+          media_image_source: "https://github.com/tv-logo/tv-logos"},
+      };
+      image.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "Enter", bubbles: true, composed: true, cancelable: true,
+      }));
+      assert(opened.at(-1)[0] ===
+        "https://www.google.com/search?q=ZDF%20HD%20heute%20journal",
+        "Sender and title search is missing");
+      for (const source of [
+        "https://www.tvmaze.com/shows/123/example",
+        "https://en.wikipedia.org/wiki/Example_film",
+        "https://www.amazon.de/gp/video/detail/EXAMPLE",
+        "https://www.ardmediathek.de/video/example-programme/item",
+      ]) {
+        element.stateObj = {...state, attributes: {...state.attributes, media_image_source:source}};
+        image.click();
+        assert(opened.at(-1)[0] === source, "Matching programme source was ignored");
+      }
+      element.stateObj = {...state, attributes: {...state.attributes,
+        media_title: "A & B?", app_name: "Disney+",
+        media_image_source: "javascript:alert(1)"}};
+      image.click();
+      assert(opened.at(-1)[0] ===
+        "https://www.google.com/search?q=Disney%2B%20A%20%26%20B%3F",
+        "Unsafe source was followed or search query was not encoded");
+      const count = opened.length;
+      native.shadowRoot.querySelector("button").click();
+      assert(opened.length === count, "Native control click opened programme info");
+      element.stateObj = { ...state, attributes: {...state.attributes, media_title: null}};
+      image.click();
+      assert(opened.length === count && !image.hasAttribute("role"),
+        "Missing title retained stale programme link");
+      element.stateObj = {...state, state: "off"};
+      image.click();
+      assert(opened.length === count, "Off TV retained stale programme link");
+      element.stateObj = liveTv;
+      native.shadowRoot.innerHTML = '<img class="cover-image"><button>Volume</button>';
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      image = native.shadowRoot.querySelector("img");
+      assert(image.getAttribute("role") === "link",
+        "Native image rerender lost accessible programme link");
+      await element._toggleAdTimer();
+      assert(JSON.stringify(calls) === JSON.stringify([["script", "android_tv_werbetimer"]]),
+        "Advertising button does not call existing script");
+      hass.states["timer.android_tv_werbetimer"] = {
+        state: "active",
+        attributes: {finishes_at: new Date(Date.now() + 420000).toISOString()},
+      };
+      element.hass = hass;
+      assert(element._adButton.textContent.includes("7:00"),
+        "Advertising countdown missing");
+      assert(element._adButton.textContent.includes("Jetzt zurück"),
+        "Early return action missing");
+      hass.states["timer.android_tv_werbetimer"] = {state: "idle", attributes: {}};
+      hass.states["input_text.android_tv_werbetimer"] = {
+        state: JSON.stringify({channel_id:245}),
+      };
+      element.hass = hass;
+      assert(element._adButton.textContent.includes("Jetzt zurück"),
+        "Pending restoration was lost after timer expired");
+      element.stateObj = {
+        ...liveTv, attributes: {...liveTv.attributes, tv_delivery_type: "TYPE_DVB_T"},
+      };
+      assert(element._adTimer.hidden, "Terrestrial TV shows satellite button");
+      element.stateObj = liveTv;
+      hass.callService = async () => {throw new Error("Testfehler");};
+      await element._toggleAdTimer();
+      assert(element._adError.textContent.includes("Testfehler"),
+        "Service error was swallowed");
       element.stateObj = state;
+      assert(element._adTimer.hidden, "Advertising timer remained after app switch");
+      assert(element._adTimerInterval === undefined, "Advertising interval leaked");
       assert(control.stateObj.attributes.supported_features === 21949,
         "Streaming pause did not return");
       element.stateObj = { ...state, attributes: { media_title: "Another title" } };

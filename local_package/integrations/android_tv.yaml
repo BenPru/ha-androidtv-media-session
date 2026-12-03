@@ -347,6 +347,7 @@ template:
           media_episode: "{{ tv_data.get('episode') }}"
           playback_speed: "{{ tv_data.get('playback_speed') }}"
           channel_name: "{{ tv_data.get('channel_name') }}"
+          channel_id: "{{ tv_data.get('channel_id') }}"
           channel_number: "{{ tv_data.get('channel_number') }}"
           delivery_type: "{{ tv_data.get('delivery_type') }}"
           program_start: "{{ tv_data.get('program_start') }}"

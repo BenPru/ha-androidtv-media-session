@@ -19,6 +19,10 @@ anonymized templates have additional regression coverage.
 - Immediate source-app event refreshes; the safety poll does not cancel an
   in-flight event query.
 - Optional TV off timer and modern `nfandroidtv.send_message` notifications.
+- Optional seven-minute satellite advertising timer with a dialog button,
+  countdown, early return, and restoration of the saved channel and mute state.
+- Click or keyboard-activate the artwork to open programme information in a new
+  tab, with sender/title search when no matching detail page is available.
 
 **Netflix remains limited to playback state and position.** Title, cover and
 duration were unavailable through the tested MediaSession, UI, screenshot and
@@ -33,7 +37,8 @@ title-load logcat routes. YouTube metadata has not been live-tested.
 3. Copy `android_tv_media/` into `/config/android_tv_media/` and
    `www/android-tv-more-info.js` into `/config/www/android-tv-more-info.js`.
 4. Copy `integrations/android_tv.yaml` into your HA package directory. The
-   notification and timer packages are optional and can be omitted.
+   notification, off-timer and advertising-timer packages are optional and can
+   be omitted.
 5. Replace the following values **throughout the copied files** before loading
    the configuration:
 
@@ -86,6 +91,8 @@ homeassistant:
     # Optional; requires the third-party notification app and integration:
     tv_notifications: !include integrations/tv_notifications.yaml
     tv_timer: !include integrations/tv_timer.yaml
+    # Optional satellite advertising timer:
+    tv_werbetimer: !include integrations/tv_werbetimer.yaml
 ```
 
 If `!include_dir_named integrations` already loads these files, do not add the
@@ -97,13 +104,20 @@ Merge the JS registration into the existing frontend configuration:
 ```yaml
 frontend:
   extra_module_url:
-    - /local/android-tv-more-info.js?v=0.2.0
+    - /local/android-tv-more-info.js?v=0.2.0-2
 ```
 
 If `frontend:` uses an included theme file, put `extra_module_url` in that file,
 not in a second `frontend:` block. Validate HA configuration before restarting.
 Future Python shell helpers are read on invocation; template/automation changes
-can generally be reloaded. Refresh existing browsers after JS changes.
+can generally be reloaded. Hard-refresh existing browsers after JS changes.
+
+The same-day **0.2.0 update** adds the advertising timer and artwork links. For an
+existing local installation, replace `integrations/android_tv.yaml` and the JS
+file, optionally add `integrations/tv_werbetimer.yaml`, and update the frontend
+URL above. Keep your configured entities and placeholders when merging. The
+HACS integration and EPG APK are unchanged; installing the HACS integration alone
+does not install these local-package features.
 
 Recorder filters are not changed. If you use an explicit include list, add your
 combined player and now-playing sensor as described in the main README.
@@ -181,6 +195,45 @@ The package announces activation, starts warnings three minutes before the end
 turns off the combined player at expiry. Notification errors are logged without
 preventing warning scheduling or the actual turn-off action.
 
+## Satellite advertising timer and programme links
+
+The optional `tv_werbetimer.yaml` package defines its own timer, persisted channel
+snapshot, scripts and expiry automation. It requires the main local TV package,
+the EPG helper, and working native ADB mute control. The dialog button appears
+only for TCL satellite (`TYPE_DVB_S`/`TYPE_DVB_S2`); it remains disabled if this
+optional package is not loaded.
+
+Start it from the dialog or an existing automation:
+
+```yaml
+action: script.android_tv_werbetimer
+```
+
+The script reads the current satellite channel, saves its internal channel ID
+and original mute state, mutes the TV and starts seven minutes. The dialog shows
+the countdown. Pressing the button again calls the same script and returns
+early, without overwriting the saved channel. At expiry, the script tunes back
+using TCL's channel intent, waits for fresh channel readback and restores the
+original mute state. A TV that was already muted stays muted.
+
+Both entry points send start/end messages through `notify.android_tv`.
+Notifications require the separately configured app/integration above; their
+failure is logged and does not prevent timer or channel restoration. If you have
+an existing `script.werbetimer` or webhook automation, change its action to the
+namespaced script above rather than importing a second copy of the old logic.
+No private webhook or old TV scene is included in this package.
+
+The timer and channel snapshot survive HA restarts. A minute-based recovery check
+also handles expiry while HA was offline. The script does not wake an explicitly
+off TV. Connection/tuning failures retain the snapshot for another attempt;
+invalid start data aborts rather than guessing a channel.
+
+Artwork click/Enter opens a matching TVmaze, Wikipedia, Prime or ARD programme
+page in a new tab. An ARD homepage or channel-logo credit is not treated as a
+programme page: the fallback is a Google search for channel/app and title.
+Missing titles and off/unavailable players do not keep an old information link.
+The image-source attribution remains separate and unchanged.
+
 ## Network standby and limits
 
 In the tested TCL setup, enabling the TV's network-standby setting was necessary
@@ -211,6 +264,9 @@ the Prime/cover lookup automations before use if you want LAN-only operation.
 - ARD Mediathek receives current programme-title searches; images use ARD's API.
 - Channel-logo fallbacks are downloaded from the public `tv-logo/tv-logos`
   repository on GitHub.
+- Activating an artwork information link opens the selected external page in
+  your browser. The Google fallback sends channel/app and title only when you
+  activate it; the dialog does not prefetch information links or search results.
 
 Only exact, unambiguous matches are accepted. Movie requests never fall back to
 a same-named TV series. Cache files and downloaded images are created locally
